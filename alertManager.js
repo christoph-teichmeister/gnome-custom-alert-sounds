@@ -2,7 +2,18 @@ import Gio from "gi://Gio";
 import GLib from "gi://GLib";
 import { gettext as _ } from "resource:///org/gnome/shell/extensions/extension.js";
 
-const GNOME_CUSTOM_DIR = `${GLib.get_home_dir()}/.local/share/sounds/__custom`;
+// Own sound theme: the extension only ever touches files inside this dir.
+const THEME_ID = "custom-alert-sounds";
+const THEME_DIR = `${GLib.get_home_dir()}/.local/share/sounds/${THEME_ID}`;
+const BELL_DIR = `${THEME_DIR}/stereo`;
+const INDEX_THEME = `[Sound Theme]
+Name=Custom Alert Sounds
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo
+`;
 const BELL_FILES = ["bell-terminal.ogg", "bell-window-system.ogg"];
 const SOUND_EXTENSIONS = [".ogg", ".oga", ".wav"];
 
@@ -18,7 +29,7 @@ export class AlertManager {
     this._currentProc = null;
 
     const theme = this._desktopSettings.get_string("theme-name");
-    this._originalTheme = theme !== "__custom" ? theme : "freedesktop";
+    this._originalTheme = theme !== THEME_ID ? theme : "freedesktop";
     this._originalEventSounds =
       this._desktopSettings.get_boolean("event-sounds");
     this._callback = null;
@@ -91,7 +102,7 @@ export class AlertManager {
       }
       enumerator.close(null);
     } catch (e) {
-      console.error(`[custom-alert-sounds] getCustomSounds: ${e.message}`);
+      this._logError("getCustomSounds", e.message);
     }
     return sounds.sort((a, b) => a.label.localeCompare(b.label));
   }
@@ -101,9 +112,9 @@ export class AlertManager {
       if (!this._desktopSettings.get_boolean("event-sounds")) return "none";
 
       const theme = this._desktopSettings.get_string("theme-name");
-      if (theme !== "__custom") return "default";
+      if (theme !== THEME_ID) return "default";
 
-      const linkPath = `${GNOME_CUSTOM_DIR}/bell-window-system.ogg`;
+      const linkPath = `${BELL_DIR}/bell-window-system.ogg`;
       const file = Gio.File.new_for_path(linkPath);
       if (!file.query_exists(null)) return "default";
 
@@ -124,7 +135,7 @@ export class AlertManager {
 
       return target;
     } catch (e) {
-      console.error(`[custom-alert-sounds] getCurrentSound: ${e.message}`);
+      this._logError("getCurrentSound", e.message);
       return "default";
     }
   }
@@ -145,11 +156,12 @@ export class AlertManager {
         return;
       }
 
-      this._ensureDir(GNOME_CUSTOM_DIR);
+      this._ensureDir(BELL_DIR);
+      this._writeIndexTheme();
 
       // Never overwrite a file we did not create.
       const links = BELL_FILES.map((f) =>
-        Gio.File.new_for_path(`${GNOME_CUSTOM_DIR}/${f}`),
+        Gio.File.new_for_path(`${BELL_DIR}/${f}`),
       );
       const foreign = links.find((f) => this._isForeignFile(f));
       if (foreign)
@@ -164,11 +176,27 @@ export class AlertManager {
 
       // Toggle theme to force GNOME Shell sound cache reload
       this._desktopSettings.set_string("theme-name", this._originalTheme);
-      this._desktopSettings.set_string("theme-name", "__custom");
+      this._desktopSettings.set_string("theme-name", THEME_ID);
       this._settings.set_string("selected-sound", sound.id);
     } catch (e) {
-      console.error(`[custom-alert-sounds] setSound: ${e.message}`);
+      this._logError("setSound", e.message);
     }
+  }
+
+  _writeIndexTheme() {
+    const index = Gio.File.new_for_path(`${THEME_DIR}/index.theme`);
+    if (!index.query_exists(null))
+      index.replace_contents(
+        new TextEncoder().encode(INDEX_THEME),
+        null,
+        false,
+        Gio.FileCreateFlags.NONE,
+        null,
+      );
+  }
+
+  _logError(where, msg) {
+    console.error(`[custom-alert-sounds] ${where}: ${msg}`);
   }
 
   // True if `file` exists and is not a symlink (i.e. not ours).
@@ -197,7 +225,7 @@ export class AlertManager {
 
   // Undo everything setSound() changed outside the extension.
   restore() {
-    if (this._desktopSettings.get_string("theme-name") === "__custom")
+    if (this._desktopSettings.get_string("theme-name") === THEME_ID)
       this._desktopSettings.set_string("theme-name", this._originalTheme);
     this._desktopSettings.set_boolean(
       "event-sounds",
@@ -205,11 +233,11 @@ export class AlertManager {
     );
 
     for (const f of BELL_FILES) {
-      const link = Gio.File.new_for_path(`${GNOME_CUSTOM_DIR}/${f}`);
+      const link = Gio.File.new_for_path(`${BELL_DIR}/${f}`);
       try {
         if (!this._isForeignFile(link)) this._deleteIfExists(link);
       } catch (e) {
-        console.error(`[custom-alert-sounds] restore: ${e.message}`);
+        this._logError("restore", e.message);
       }
     }
   }
@@ -228,9 +256,7 @@ export class AlertManager {
     }
 
     if (!player) {
-      console.error(
-        "[custom-alert-sounds] previewSound: no audio player found (paplay/pw-play)",
-      );
+      this._logError("previewSound", "no audio player found (paplay/pw-play)");
       return;
     }
 
@@ -252,7 +278,7 @@ export class AlertManager {
         if (this._currentProc === proc) this._currentProc = null;
       });
     } catch (e) {
-      console.error(`[custom-alert-sounds] previewSound: ${e.message}`);
+      this._logError("previewSound", e.message);
     }
   }
 
@@ -305,7 +331,7 @@ export class AlertManager {
         callback(),
       );
     } catch (e) {
-      console.error(`[custom-alert-sounds] _startMonitor: ${e.message}`);
+      this._logError("_startMonitor", e.message);
     }
   }
 
@@ -318,7 +344,7 @@ export class AlertManager {
       Gio.File.new_for_path(path).make_directory_with_parents(null);
     } catch (e) {
       if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
-        console.error(`[custom-alert-sounds] _ensureDir: ${e.message}`);
+        this._logError("_ensureDir", e.message);
     }
   }
 
