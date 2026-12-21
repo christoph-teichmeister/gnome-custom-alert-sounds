@@ -59,11 +59,14 @@ const AlertSoundToggle = GObject.registerClass(
         if (current?.path) this._manager.previewSound(current.path);
       });
 
-      this.menu.connect("open-state-changed", (_menu, open) => {
-        if (!open) return;
-        this._manager.ensureMonitor();
-        this._refreshCustom();
-      });
+      this._openStateId = this.menu.connect(
+        "open-state-changed",
+        (_menu, open) => {
+          if (!open) return;
+          this._manager.ensureMonitor();
+          this._refreshCustom();
+        },
+      );
 
       this._populateBuiltin();
       this._refreshCustom();
@@ -129,6 +132,7 @@ const AlertSoundToggle = GObject.registerClass(
     }
 
     destroy() {
+      this.menu.disconnect(this._openStateId);
       this._builtinSection.destroy();
       this._builtinSection = null;
       this._customSeparator.destroy();
